@@ -1,0 +1,4 @@
+# 源码、编译的中间文件，编好的（build_ffmpeg.py 写的）
+build/
+dist/
+__pycache__/
