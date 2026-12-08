@@ -14,6 +14,11 @@
 4. **补丁（`PATCHES`）**：每处改动都写在 `PATCHES` 里，改过的地方加 `Evo <日期>` 注释，`BUILD.txt` 自动列出来（LGPL 要求写明改了什么）。不要直接改解压出来的源码
 5. **只抓画面、不注入**：不加会注入游戏、hook 渲染的东西；`--disable-network` 留着（录像用不着网）
 
+## 发版本
+
+- 正式版：推 `v<ffmpeg 版本>-<第几版>` 的标签（如 `v9.0.2-1`），`.github/workflows/build.yml` 编好以后发 Release。推标签、发 Release 之前先问维护者（Evo 打包会下载它）
+- 一个标签只发一次，发了不改、不删：Evo 按版本号和 SHA-256 认它，要改就发下一版（`-2`）
+
 ## 加功能
 
 - `ENABLE` 只列 Evo 用得到的：Evo 的 `code/recorder.py`、`code/panel_recordings.py`、`code/highlights.py`、`tests/test_recorder.py` 等用到了什么就列什么。新加一项写清为什么要、编出来大了多少

@@ -1,0 +1,113 @@
+# 在 GitHub 上编 Evo 用的精简版 ffmpeg（build_ffmpeg.py），打成压缩包。
+# - 推到 main（改了编译脚本或这个文件）、手动运行：只编，压缩包放在这次运行的 Artifacts 里（保留 30 天），给贡献者试
+# - 推 v 开头的标签（如 v9.0.2-1：ffmpeg 版本 - 第几版）：编好以后发 Release，Evo 打包时按版本号和 SHA-256 下载它
+# 这个仓库发 Release 不会传给 Mirror酱（那个同步只在 Evo 仓库里）。
+name: 编译 ffmpeg
+
+on:
+  push:
+    branches: [main]
+    paths: [build_ffmpeg.py, .github/workflows/build.yml]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up MSYS2
+        id: msys2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true  # 更新软件包列表：build_ffmpeg.py 自己装 PACKAGES，列表旧了可能下不到
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: 标签和 ffmpeg 版本对得上
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = python -c "import build_ffmpeg; print(build_ffmpeg.VERSION)"
+          if (-not "${{ github.ref_name }}".StartsWith("v$version-")) {
+            throw "标签 ${{ github.ref_name }} 和 build_ffmpeg.py 的 VERSION（$version）对不上：应该是 v$version-<第几版>"
+          }
+
+      - name: 编译（自检不过会停下）
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          python build_ffmpeg.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dist/ffmpeg/ffmpeg.exe -hide_banner -version
+
+      - name: 打成压缩包
+        id: pack
+        shell: pwsh
+        run: |
+          if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+            $name = "evo-ffmpeg-${{ github.ref_name }}".Replace("evo-ffmpeg-v", "evo-ffmpeg-") + "-win64"
+          } else {
+            $version = python -c "import build_ffmpeg; print(build_ffmpeg.VERSION)"
+            $name = "evo-ffmpeg-$version-dev-$("${{ github.sha }}".Substring(0, 7))-win64"
+          }
+          # 压缩包里是 ffmpeg/ffmpeg.exe、ffmpeg/licenses/、ffmpeg/BUILD.txt
+          Compress-Archive -Path dist/ffmpeg -DestinationPath "$name.zip"
+          $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Out-File -Encoding ascii -NoNewline "$name.zip.sha256"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "$name.zip SHA-256: $hash"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: |
+            ${{ steps.pack.outputs.name }}.zip
+            ${{ steps.pack.outputs.name }}.zip.sha256
+            dist/ffmpeg/BUILD.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # 只有发 Release 这一步要写
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.name }}
+
+      - name: 发 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+        run: |
+          {
+            echo "Evo 录像用的精简版 ffmpeg。"
+            echo
+            echo "SHA-256：\`$(cut -d' ' -f1 "$NAME.zip.sha256")\`"
+            echo
+            echo '```'
+            cat dist/ffmpeg/BUILD.txt
+            echo '```'
+          } > notes.md
+          gh release create "${{ github.ref_name }}" "$NAME.zip" "$NAME.zip.sha256" \
+            --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --notes-file notes.md
