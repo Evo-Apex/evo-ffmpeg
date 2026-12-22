@@ -7,8 +7,8 @@
 一个 `ffmpeg.exe`（约 11 MB，压缩后约 4 MB，不带 dll），只带 Evo 用得到的部分：
 
 - 抓画面：Windows Graphics Capture（只抓游戏窗口）、桌面复制
-- 显卡硬件编码：NVIDIA（NVENC）、AMD（AMF）、Intel（QSV）的 H.264 和 AV1
-- 声音 AAC；封装 MP4、MKV、MPEG-TS；缩略图 JPEG；AV1 解码（dav1d）
+- 显卡硬件编码：NVIDIA（NVENC）、AMD（AMF）、Intel（QSV）的 H.264、H.265（HEVC）和 AV1
+- 声音 AAC；封装 MP4、MKV、MPEG-TS；缩略图 JPEG；H.264 / H.265（内置 LGPL 解码器）与 AV1（dav1d）解码
 - 不联网（`--disable-network`），不带 x264 等 GPL 的部分
 
 完整列表见 `build_ffmpeg.py` 的 `ENABLE`。

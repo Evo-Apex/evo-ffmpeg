@@ -16,7 +16,8 @@ Mirror酱 会同步、这里不会。要先装 MSYS2（winget install MSYS2.MSYS
 4. 结果放 dist/ffmpeg/：ffmpeg.exe、licenses/（ffmpeg 的 LGPL 和静态链进去的库的许可证）、BUILD.txt（版本、源码地址、
    configure 参数、这个仓库的提交：LGPL 要求拿到程序的人也能拿到源码、能自己重新编）
 5. 自检：ENABLE 里列的都在 ffmpeg.exe 里
-带 H.264 和 AV1（AV1 2026-11-26 加回来：ffmpeg 的 TS 读写里没有 AV1，Evo 录 AV1 时分段写成 MKV）。
+带 H.264、H.265（HEVC）和 AV1（AV1 2026-11-26 加回来：ffmpeg 的 TS 读写里没有 AV1，Evo 录 AV1 时分段写成 MKV；
+H.265 补齐内置 hevc 解码器/解析器、hevc_mp4toannexb 与三家显卡硬件编码器，支持缩略图与黑屏检测）。
 AV1 要解码器 libdav1d（截缩略图、读第一帧的时刻要解码；MSYS2 包 dav1d，BSD 许可，静态链进去）。
 Evo 打包时把 dist/ffmpeg 复制进 Evo\\ffmpeg（Evo 的 recorder.find_ffmpeg 找得到它）。
 """
@@ -41,7 +42,7 @@ SOURCE_SHA256 = "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002
 
 # NVIDIA 显卡编码（NVENC）的头文件：只有头文件，运行时用显卡驱动里的。头文件的版本决定玩家的驱动最低要多新：
 # 13.0 要 570.0 以上（2026-11-26 RTX 3060 的群友驱动更旧，检测不过），12.1 只要 531.61（2023 年 4 月）。
-# 12.1 已经有我们用的全部（H.264、AV1、B 帧当参照），ffmpeg 9.0.2 的 configure 也认（>= 12.1.14.0）。
+# 12.1 已经有我们用的全部（H.264、H.265、AV1、B 帧当参照），ffmpeg 9.0.2 的 configure 也认（>= 12.1.14.0）。
 # SHA-256 是 2026-11-28 下载时算的；里面的文件和 FFmpeg 官方代码站 code.ffmpeg.org、GitHub 上 n12.1.14.0 那个标签的一样
 NV_HEADERS = "12.1.14.0"
 NV_HEADERS_URL = (f"https://github.com/FFmpeg/nv-codec-headers/releases/download/n{NV_HEADERS}/"
@@ -86,19 +87,21 @@ ENABLE = {  # configure 的 --enable-<种类>=…（--disable-everything 以后�
     ],
     "encoder": [
         "h264_nvenc", "h264_amf", "h264_qsv",  # 显卡编码：NVIDIA、AMD、Intel
+        "hevc_nvenc", "hevc_amf", "hevc_qsv",  # H.265 硬件编码 复用现有三家显卡接口不增外部依赖
         "av1_nvenc", "av1_amf", "av1_qsv",  # AV1（2026-11-26）：RTX 40、RX 7000、Arc 及以后的显卡才编得了
         "aac",  # 游戏声音
         "mjpeg",  # 缩略图 .jpg
         "wrapped_avframe", "pcm_s16le",  # -f null 和测试里读声音
     ],
-    "decoder": ["h264", "libdav1d", "aac", "pcm_s16le", "pcm_f32le",
+    "decoder": ["h264", "hevc", "libdav1d", "aac", "pcm_s16le", "pcm_f32le",
                 "wrapped_avframe"],  # wrapped_avframe：测试里 -f lavfi -i testsrc2 出来的画面
     "muxer": ["mpegts", "matroska", "mp4", "mov", "null", "image2", "pcm_s16le"],  # pcm_s16le：测试里 -f s16le 读声音
     "demuxer": ["mpegts", "matroska", "concat", "mov", "wav"],  # matroska、concat：AV1 的分段 .mkv 按拼接列表接起来
     "indev": ["lavfi"],  # 测试里 -f lavfi -i testsrc2
     "protocol": ["file", "concat", "pipe"],  # concat:：H.264 分段的 .ts 首尾相连地读
-    "parser": ["h264", "av1", "aac", "mjpeg"],
-    "bsf": ["h264_mp4toannexb", "aac_adtstoasc", "extract_extradata", "av1_frame_split", "av1_frame_merge", "null"],
+    "parser": ["h264", "hevc", "av1", "aac", "mjpeg"],
+    "bsf": ["h264_mp4toannexb", "hevc_mp4toannexb", "aac_adtstoasc", "extract_extradata",
+            "av1_frame_split", "av1_frame_merge", "null"],
 }
 
 CONFIGURE = [
@@ -195,7 +198,8 @@ def nv_headers():
 def script_commit():
     """这个仓库现在的提交（写进 BUILD.txt：别人照这个提交能编出一样的）；脚本有没提交的改动时注明。"""
     def git(*args):
-        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", check=True).stdout.strip()
     try:
         commit = git("rev-parse", "HEAD")
         dirty = git("status", "--porcelain", "--", Path(__file__).name)
@@ -220,7 +224,8 @@ def self_check(exe):
              "demuxer": "-demuxers", "indev": "-devices", "protocol": "-protocols", "bsf": "-bsfs"}
     missing = []
     for kind, flag in lists.items():
-        text = subprocess.run([str(exe), "-hide_banner", flag], capture_output=True, text=True).stdout
+        text = subprocess.run([str(exe), "-hide_banner", flag], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace").stdout
         words = set(re.findall(r"[A-Za-z0-9_]+", text))
         missing += [f"{kind} {name}" for name in ENABLE[kind] if LISTED_AS.get((kind, name), name) not in words]
     if missing:
@@ -260,7 +265,7 @@ def main():
         f"Evo 录像用的精简版 ffmpeg {VERSION}（LGPL 2.1 或更新版本，见 licenses/）。\n"
         f"源码：{SOURCE_URL}（SHA-256 {SOURCE_SHA256}）\n"
         f"怎么编的：https://github.com/Evo-Apex/evo-ffmpeg 的 build_ffmpeg.py（提交 {script_commit()}），MSYS2 UCRT64、gcc，静态链接 "
-        "libvpl（Intel）、dav1d（AV1 解码）；NVIDIA、AMD 的编码器只用头文件，运行时调用显卡驱动。只带 H.264 和 AV1。\n"
+        "libvpl（Intel）、dav1d（AV1 解码）；NVIDIA、AMD 的编码器只用头文件，运行时调用显卡驱动。只带 H.264、H.265 和 AV1。\n"
         f"NVIDIA 的头文件：nv-codec-headers {NV_HEADERS}（{NV_HEADERS_URL}，SHA-256 {NV_HEADERS_SHA256}），"
         f"NVIDIA 显卡驱动要 {NV_MIN_DRIVER} 以上。\n"
         "对 ffmpeg 源码的改动（改过的地方写着 \"Evo 2026-11-28\"）：\n"
