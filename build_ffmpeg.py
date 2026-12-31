@@ -83,17 +83,23 @@ ENABLE = {  # configure 的 --enable-<种类>=…（--disable-everything 以后�
         "color", "testsrc2", "realtime",  # 测试画面（检测编码器、tests/test_recorder.py）
         "loop",  # 检测编码器：抓一张真的画面，重复成几十帧交给编码器（画面不变时 Windows 不出新帧，2026-11-28）
         "amix", "volume",  # 开了麦克风时把两路声音混成第 1 条音轨（2026-11-21）
+        "fps", "crop", "pad", "split", "hstack", "vstack",  # 离线复盘多区域抽帧裁剪拼接
     ],
     "encoder": [
         "h264_nvenc", "h264_amf", "h264_qsv",  # 显卡编码：NVIDIA、AMD、Intel
         "av1_nvenc", "av1_amf", "av1_qsv",  # AV1（2026-11-26）：RTX 40、RX 7000、Arc 及以后的显卡才编得了
         "aac",  # 游戏声音
         "mjpeg",  # 缩略图 .jpg
+        "rawvideo",  # 离线复盘管道输出裸帧
         "wrapped_avframe", "pcm_s16le",  # -f null 和测试里读声音
     ],
-    "decoder": ["h264", "libdav1d", "aac", "pcm_s16le", "pcm_f32le",
+    "decoder": ["h264", "hevc", "libdav1d", "aac", "pcm_s16le", "pcm_f32le",
                 "wrapped_avframe"],  # wrapped_avframe：测试里 -f lavfi -i testsrc2 出来的画面
-    "muxer": ["mpegts", "matroska", "mp4", "mov", "null", "image2", "pcm_s16le"],  # pcm_s16le：测试里 -f s16le 读声音
+    "hwaccel": ["h264_d3d11va", "hevc_d3d11va", "av1_d3d11va"],  # 离线复盘 D3D11VA 硬解
+    "muxer": [
+        "mpegts", "matroska", "mp4", "mov", "null", "image2", "pcm_s16le",  # pcm_s16le：测试里 -f s16le 读声音
+        "rawvideo",  # 离线复盘管道封装裸帧
+    ],
     "demuxer": ["mpegts", "matroska", "concat", "mov", "wav"],  # matroska、concat：AV1 的分段 .mkv 按拼接列表接起来
     "indev": ["lavfi"],  # 测试里 -f lavfi -i testsrc2
     "protocol": ["file", "concat", "pipe"],  # concat:：H.264 分段的 .ts 首尾相连地读
@@ -219,10 +225,20 @@ def self_check(exe):
     lists = {"filter": "-filters", "encoder": "-encoders", "decoder": "-decoders", "muxer": "-muxers",
              "demuxer": "-demuxers", "indev": "-devices", "protocol": "-protocols", "bsf": "-bsfs"}
     missing = []
+    words_by_kind = {}
     for kind, flag in lists.items():
         text = subprocess.run([str(exe), "-hide_banner", flag], capture_output=True, text=True).stdout
         words = set(re.findall(r"[A-Za-z0-9_]+", text))
+        words_by_kind[kind] = words
         missing += [f"{kind} {name}" for name in ENABLE[kind] if LISTED_AS.get((kind, name), name) not in words]
+    # hwaccels 只列后端名 同时核对对应解码器在不在
+    if ENABLE.get("hwaccel"):
+        hw_text = subprocess.run([str(exe), "-hide_banner", "-hwaccels"], capture_output=True, text=True).stdout
+        hw_words = set(re.findall(r"[A-Za-z0-9_]+", hw_text))
+        for name in ENABLE["hwaccel"]:
+            codec, backend = name.rsplit("_", 1)
+            if backend not in hw_words or codec not in words_by_kind["decoder"]:
+                missing.append(f"hwaccel {name}")
     if missing:
         raise SystemExit("编好的 ffmpeg 里缺了：" + "、".join(missing))
     if NV_MIN_DRIVER.encode() not in Path(exe).read_bytes():  # nvenc 报"驱动太旧"时说的最低版本
